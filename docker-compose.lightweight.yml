@@ -1,0 +1,51 @@
+# Lightweight 8 GB RAM Development Stack (MongoDB + LexiSearch Backend)
+# Uses local in-process BM25 keyword search + Mongo-persisted vector similarity + Node pdfjs extraction
+# to keep total container RAM well under 1 GB.
+
+services:
+  mongodb:
+    image: mongo:8.0
+    container_name: lexisearch-mongodb-lite
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - lexisearch_mongo_lite:/data/db
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: lexisearch-backend-lite
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      MONGODB_URI: mongodb://mongodb:27017/lexisearch
+      JWT_SECRET: ${JWT_SECRET:-replace-with-strong-dev-secret-at-least-32-chars}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-helium}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      SEARCH_BACKEND: local
+      VECTOR_BACKEND: local
+      PDF_PROCESSOR_MODE: local
+      CORS_ORIGIN: http://localhost:5173
+    volumes:
+      - lexisearch_uploads_lite:/app/uploads
+    mem_limit: 512m
+
+volumes:
+  lexisearch_mongo_lite:
+  lexisearch_uploads_lite:

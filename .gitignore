@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables & secrets (NEVER commit .env files)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Build outputs
+dist/
+build/
+**/dist/
+**/build/
+*.tsbuildinfo
+
+# Test & coverage outputs
+coverage/
+**/coverage/
+.vitest/
+
+# Local runtime data, uploads, logs, and scratch artifacts
+.data/
+uploads/
+backend/uploads/
+logs/
+*.log
+npm-debug.log*
+.tmp-*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
