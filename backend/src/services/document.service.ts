@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import mongoose, { Types } from 'mongoose';
@@ -175,7 +176,7 @@ export async function ingestUploadedPdf(input: UploadDocumentInput): Promise<ILe
 }
 
 function cryptoRandomHex(bytes: number): string {
-  return Array.from({ length: bytes }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+  return crypto.randomBytes(bytes).toString('hex');
 }
 
 export interface ListDocumentsFilter {

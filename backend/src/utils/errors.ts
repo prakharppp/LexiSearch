@@ -56,3 +56,9 @@ export class ServiceUnavailableError extends AppError {
     super(message, 503, 'SERVICE_UNAVAILABLE', details);
   }
 }
+
+export class GatewayTimeoutError extends AppError {
+  constructor(message = 'Upstream AI request timed out', details?: unknown) {
+    super(message, 504, 'GATEWAY_TIMEOUT', details);
+  }
+}

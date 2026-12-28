@@ -1,9 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { ServiceUnavailableError } from '../utils/errors.js';
+import { GatewayTimeoutError, ServiceUnavailableError } from '../utils/errors.js';
+import { logger } from '../utils/logger.js';
 
 export type EmbeddingPurpose = 'document' | 'query';
+export type ThinkingLevelOption = 'minimal' | 'low' | 'medium' | 'high';
 
 export interface StructuredGenerationRequest<TSchema extends z.ZodTypeAny> {
   systemInstruction: string;
@@ -11,12 +13,16 @@ export interface StructuredGenerationRequest<TSchema extends z.ZodTypeAny> {
   jsonSchema: Record<string, unknown>;
   validator: TSchema;
   temperature?: number;
+  useFastModel?: boolean;
+  thinkingLevel?: ThinkingLevelOption | 'default';
+  timeoutMs?: number;
 }
 
 export interface StructuredGenerationResult<T> {
   data: T;
   model: string;
   totalTokens?: number;
+  latencyMs?: number;
 }
 
 export interface AiProvider {
@@ -41,8 +47,54 @@ export function normalizeVector(vector: number[]): number[] {
   return vector.map((val) => val / norm);
 }
 
+const MINIMAL_THINKING_SUPPORTED_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3-flash-preview'
+];
+
+export function resolveThinkingLevel(
+  model: string,
+  requested?: ThinkingLevelOption | 'default'
+): ThinkingLevelOption | undefined {
+  const effective = requested ?? env.geminiThinkingLevel;
+  if (effective === 'default') return undefined;
+
+  const supportsMinimal = MINIMAL_THINKING_SUPPORTED_MODELS.some((m) => model.startsWith(m));
+  if (effective === 'minimal' && !supportsMinimal) {
+    return 'low';
+  }
+  return effective;
+}
+
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new GatewayTimeoutError(
+              `${label} exceeded the ${Math.round(timeoutMs / 1000)}s timeout. Try again or switch to a faster model/lower thinking level.`
+            )
+          );
+        }, timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export class GeminiAiProvider implements AiProvider {
   private client: GoogleGenAI | null = null;
+  private clientTimeoutMs: number | null = null;
 
   public isConfigured(): boolean {
     return Boolean(env.geminiApiKey);
@@ -54,8 +106,12 @@ export class GeminiAiProvider implements AiProvider {
         'GEMINI_API_KEY is not configured. Add a valid key to backend/.env to enable Gemini embeddings and AI legal research.'
       );
     }
-    if (!this.client) {
-      this.client = new GoogleGenAI({ apiKey: env.geminiApiKey });
+    if (!this.client || this.clientTimeoutMs !== env.geminiTimeoutMs) {
+      this.client = new GoogleGenAI({
+        apiKey: env.geminiApiKey,
+        httpOptions: { timeout: env.geminiTimeoutMs }
+      });
+      this.clientTimeoutMs = env.geminiTimeoutMs;
     }
     return this.client;
   }
@@ -90,11 +146,12 @@ export class GeminiAiProvider implements AiProvider {
       }
     }
 
-    const response = await ai.models.embedContent({
-      model,
-      contents,
-      config
-    });
+    const embedTimeoutMs = Math.min(env.geminiTimeoutMs, 25000);
+    const response = await withTimeout(
+      ai.models.embedContent({ model, contents, config }),
+      embedTimeoutMs,
+      'Gemini embedding request'
+    );
 
     const values = response.embeddings?.[0]?.values;
     if (!values || values.length === 0) {
@@ -128,22 +185,62 @@ export class GeminiAiProvider implements AiProvider {
     request: StructuredGenerationRequest<TSchema>
   ): Promise<StructuredGenerationResult<z.infer<TSchema>>> {
     const ai = this.getClient();
+    const model = request.useFastModel ? env.geminiFastModel : env.geminiModel;
+    const timeoutMs = request.timeoutMs ?? env.geminiTimeoutMs;
+    const thinkingLevel = resolveThinkingLevel(
+      model,
+      request.thinkingLevel ?? (request.useFastModel ? 'minimal' : undefined)
+    );
 
-    const interaction = await ai.interactions.create({
-      model: env.geminiModel,
-      system_instruction: request.systemInstruction,
-      input: request.input,
-      store: false,
-      generation_config: {
+    const startedAt = Date.now();
+
+    const invoke = async (includeThinkingLevel: boolean) => {
+      const generationConfig: Record<string, unknown> = {
         temperature: request.temperature ?? 0.1
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: request.jsonSchema
+      };
+      if (includeThinkingLevel && thinkingLevel) {
+        generationConfig.thinking_level = thinkingLevel;
       }
-    });
 
+      return withTimeout(
+        ai.interactions.create({
+          model,
+          system_instruction: request.systemInstruction,
+          input: request.input,
+          store: false,
+          generation_config: generationConfig,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: request.jsonSchema
+          }
+        }),
+        timeoutMs,
+        `Gemini request (${model})`
+      );
+    };
+
+    let interaction;
+    try {
+      interaction = await invoke(Boolean(thinkingLevel));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isThinkingUnsupported =
+        Boolean(thinkingLevel) &&
+        /thinking_level|thinking level|unsupported|INVALID_ARGUMENT/i.test(msg);
+
+      if (isThinkingUnsupported) {
+        logger.warn('Model rejected thinking_level; retrying once without it', {
+          model,
+          thinkingLevel
+        });
+        interaction = await invoke(false);
+      } else {
+        throw err;
+      }
+    }
+
+    const latencyMs = Date.now() - startedAt;
     const rawText = interaction.output_text;
     if (!rawText) {
       throw new ServiceUnavailableError('Gemini interaction returned no text output');
@@ -158,10 +255,18 @@ export class GeminiAiProvider implements AiProvider {
 
     const validated = request.validator.parse(parsedJson);
 
+    logger.info('Gemini structured generation completed', {
+      model,
+      thinkingLevel: thinkingLevel ?? 'default',
+      latencyMs,
+      totalTokens: interaction.usage?.total_tokens
+    });
+
     return {
       data: validated,
-      model: env.geminiModel,
-      totalTokens: interaction.usage?.total_tokens
+      model,
+      totalTokens: interaction.usage?.total_tokens,
+      latencyMs
     };
   }
 }

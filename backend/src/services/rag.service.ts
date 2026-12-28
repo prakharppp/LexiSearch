@@ -6,6 +6,7 @@ import {
   ConversationModel,
   type VerifiedCitation
 } from '../models/Conversation.js';
+import { LegalDocumentModel } from '../models/LegalDocument.js';
 import { NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
 import { getAiProvider } from './gemini.service.js';
 import {
@@ -119,25 +120,66 @@ function normalizeForQuoteMatch(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-function isQuoteSupportedInChunk(quote: string, chunkText: string): boolean {
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+export type QuoteMatchMethod = 'exact' | 'normalized' | 'token-overlap';
+
+function matchQuoteInChunk(quote: string, chunkText: string): QuoteMatchMethod | null {
+  const wsQuote = normalizeWhitespace(quote);
+  const wsChunk = normalizeWhitespace(chunkText);
+  if (!wsQuote || !wsChunk) return null;
+
+  // 1. Exact substring match (ignoring whitespace differences)
+  if (wsChunk.includes(wsQuote)) return 'exact';
+
+  // 2. Punctuation-normalized substring match
   const normQuote = normalizeForQuoteMatch(quote);
   const normChunk = normalizeForQuoteMatch(chunkText);
-  if (!normQuote || !normChunk) return false;
-  if (normChunk.includes(normQuote)) return true;
+  if (!normQuote || !normChunk) return null;
+  if (normChunk.includes(normQuote)) return 'normalized';
 
-  const quoteWords = normQuote.split(' ').filter((w) => w.length >= 3);
-  if (quoteWords.length === 0) return false;
+  // 3. Stricter token overlap (requires >= 4 meaningful tokens and >= 80% match)
+  const quoteWords = [...new Set(normQuote.split(' ').filter((w) => w.length >= 3))];
+  if (quoteWords.length < 4) return null;
   const chunkWordSet = new Set(normChunk.split(' '));
   let matched = 0;
   for (const w of quoteWords) {
     if (chunkWordSet.has(w)) matched++;
   }
-  return matched / quoteWords.length >= 0.7;
+  return matched / quoteWords.length >= 0.8 ? 'token-overlap' : null;
+}
+
+export function resolveAccuratePageNumber(
+  quote: string,
+  chunk: HybridSearchResultItem,
+  proposedPage?: number,
+  documentPages?: Array<{ pageNumber: number; text: string }>
+): number {
+  if (documentPages && chunk.pageEnd > chunk.pageStart) {
+    const normQuote = normalizeForQuoteMatch(quote);
+    if (normQuote.length >= 16) {
+      const probe = normQuote.slice(0, Math.min(80, normQuote.length));
+      for (const page of documentPages) {
+        if (page.pageNumber < chunk.pageStart || page.pageNumber > chunk.pageEnd) continue;
+        if (normalizeForQuoteMatch(page.text).includes(probe)) {
+          return page.pageNumber;
+        }
+      }
+    }
+  }
+
+  if (proposedPage && proposedPage >= chunk.pageStart && proposedPage <= chunk.pageEnd) {
+    return proposedPage;
+  }
+  return chunk.pageStart;
 }
 
 export function verifyCitationsAgainstRetrieved(
   proposed: z.infer<typeof ragModelOutputSchema>['citations'],
-  retrievedPassages: HybridSearchResultItem[]
+  retrievedPassages: HybridSearchResultItem[],
+  pagesByDocumentId?: Map<string, Array<{ pageNumber: number; text: string }>>
 ): { verified: VerifiedCitation[]; summary: CitationVerificationSummary } {
   const passageMap = new Map(retrievedPassages.map((p) => [p.chunkId, p]));
   const seenChunks = new Set<string>();
@@ -156,7 +198,8 @@ export function verifyCitationsAgainstRetrieved(
       continue;
     }
 
-    if (!isQuoteSupportedInChunk(item.quote, chunk.text)) {
+    const matchMethod = matchQuoteInChunk(item.quote, chunk.text);
+    if (!matchMethod) {
       rejectedCount++;
       continue;
     }
@@ -166,10 +209,12 @@ export function verifyCitationsAgainstRetrieved(
     }
     seenChunks.add(chunk.chunkId);
 
-    const safePage =
-      item.pageNumber && item.pageNumber >= chunk.pageStart && item.pageNumber <= chunk.pageEnd
-        ? item.pageNumber
-        : chunk.pageNumber;
+    const safePage = resolveAccuratePageNumber(
+      item.quote,
+      chunk,
+      item.pageNumber,
+      pagesByDocumentId?.get(chunk.documentId)
+    );
 
     verified.push({
       citationId: item.citationId || `C${verified.length + 1}`,
@@ -177,9 +222,15 @@ export function verifyCitationsAgainstRetrieved(
       documentId: chunk.documentId,
       documentTitle: chunk.documentTitle,
       pageNumber: safePage,
+      pageStart: chunk.pageStart,
+      pageEnd: chunk.pageEnd,
       sectionHeading: chunk.sectionHeading,
-      quote: item.quote.trim().slice(0, 500),
-      relevanceReason: item.relevanceReason.trim().slice(0, 300),
+      // Preserve complete supporting quotation (no arbitrary 500-char mid-sentence cut)
+      quote: item.quote.trim().slice(0, 4000),
+      fullExcerpt: chunk.text,
+      quoteMatchMethod: matchMethod,
+      verificationScope: 'quote-only',
+      relevanceReason: item.relevanceReason.trim().slice(0, 600),
       verified: true
     });
   }
@@ -189,7 +240,9 @@ export function verifyCitationsAgainstRetrieved(
     summary: {
       totalProposed: proposed.length,
       verifiedCount: verified.length,
-      rejectedCount
+      rejectedCount,
+      verificationNote:
+        'Quotations are verified against retrieved source chunks. Factual conclusions should still be reviewed against the complete supporting excerpt.'
     }
   };
 }
@@ -265,6 +318,7 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
   };
   let modelUsed = 'guardrail-no-context';
   let totalTokens: number | undefined;
+  let latencyMs: number | undefined;
 
   if (retrievedPassages.length === 0) {
     insufficientEvidence = true;
@@ -283,15 +337,39 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
       input: prompt.input,
       jsonSchema: ragJsonSchema,
       validator: ragModelOutputSchema,
-      temperature: 0.1
+      temperature: 0.1,
+      thinkingLevel: 'low'
     });
 
     modelUsed = llmResult.model;
     totalTokens = llmResult.totalTokens;
+    latencyMs = llmResult.latencyMs;
+
+    // Fetch page arrays only for multi-page chunks so page numbers are exact
+    const multiPageDocIds = [
+      ...new Set(
+        retrievedPassages
+          .filter((p) => p.pageEnd > p.pageStart && Types.ObjectId.isValid(p.documentId))
+          .map((p) => p.documentId)
+      )
+    ];
+    const pagesByDocumentId = new Map<string, Array<{ pageNumber: number; text: string }>>();
+    if (multiPageDocIds.length > 0) {
+      const pageDocs = await LegalDocumentModel.find({
+        _id: { $in: multiPageDocIds.map((id) => new Types.ObjectId(id)) },
+        ownerId: ownerObjectId
+      })
+        .select('pages')
+        .lean();
+      for (const pd of pageDocs) {
+        pagesByDocumentId.set(String(pd._id), pd.pages ?? []);
+      }
+    }
 
     const verification = verifyCitationsAgainstRetrieved(
       llmResult.data.citations,
-      retrievedPassages
+      retrievedPassages,
+      pagesByDocumentId
     );
     verifiedCitations = verification.verified;
     verificationSummary = verification.summary;
@@ -325,6 +403,7 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
       retrievedChunkCount: retrievedPassages.length,
       model: modelUsed,
       totalTokens,
+      latencyMs,
       createdAt: new Date()
     }
   );
@@ -342,7 +421,8 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
       conversationId: String(conversation._id),
       insufficientEvidence,
       verifiedCount: verifiedCitations.length,
-      rejectedCount: verificationSummary.rejectedCount
+      rejectedCount: verificationSummary.rejectedCount,
+      latencyMs
     }
   });
 
@@ -367,6 +447,7 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
     })),
     model: modelUsed,
     totalTokens,
+    latencyMs,
     disclaimer: EDUCATIONAL_LEGAL_DISCLAIMER
   };
 }
