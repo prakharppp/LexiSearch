@@ -1,4 +1,4 @@
-# Full-Stack LexiSearch Deployment (MongoDB + Elasticsearch + Milvus + Backend)
+# Full-Stack LexiSearch Deployment (MongoDB + Elasticsearch + Milvus + PDF Processor + Backend + Frontend)
 # For 8 GB RAM local development without Dockerized search/vector daemons,
 # use `docker-compose.lightweight.yml` or run locally with SEARCH_BACKEND=local and VECTOR_BACKEND=local.
 
@@ -127,6 +127,17 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
     volumes:
       - lexisearch_uploads:/app/uploads
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: lexisearch-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
 
 volumes:
   lexisearch_mongo_data:
