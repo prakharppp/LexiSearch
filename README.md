@@ -1,68 +1,47 @@
 # LexiSearch — AI-Powered Legal Research Platform
 
-> **Educational Use Disclaimer:** LexiSearch is an educational AI legal research platform built to demonstrate retrieval-augmented generation (RAG), hybrid search, and citation verification. Outputs do **not** constitute professional legal advice. Always verify citations independently against primary legal authorities.
+> **Educational Use Disclaimer:** LexiSearch is an educational AI legal research platform built to demonstrate retrieval-augmented generation (RAG), hybrid search, and citation provenance verification. Outputs do **not** constitute professional legal advice. Always verify citations independently against primary legal authorities.
 
-LexiSearch is a full-stack legal research workspace that lets users upload legal PDFs (judgments, statutes, contracts, regulations, and briefs), extract and chunk text with preserved page-level provenance, run hybrid keyword + semantic search, compare documents, and ask natural-language legal questions backed by **verifiable, source-grounded citations**.
+LexiSearch is a full-stack legal research platform where users upload legal PDFs (judgments, statutes, contracts, regulations, and briefs), extract and chunk text with preserved page-level provenance, run hybrid keyword + semantic search, compare documents, and ask natural-language questions supported by **verifiable, source-grounded quotations**.
 
 ---
 
 ## Problem Statement
 
-General-purpose LLMs frequently hallucinate case citations, mix holdings across jurisdictions, or omit exact page references. Legal research demands:
-- **Exact keyword matching** for statutory sections, citations, and defined terms (`Article 21`, `SHA-256`, `Section 69B`).
-- **Semantic understanding** for conceptual queries ("four-part proportionality test", "metadata retention cap").
-- **Auditability** so every claim links directly to a verified passage, document title, section heading, and page number—or explicitly flags *insufficient evidence*.
+General-purpose LLMs frequently hallucinate case citations, conflate holdings across jurisdictions, or omit exact page references. Legal research requires:
+- **Exact keyword precision** for statutory sections, citations, and defined terms (`Article 21`, `SHA-256`, `Section 69B`).
+- **Semantic recall** for conceptual questions ("four-part proportionality test", "metadata retention cap").
+- **Auditability** so every citation displays its exact supporting excerpt, document title, section heading, and page reference — and clearly distinguishes **quote verification** from factual entailment.
 
 ---
 
-## Implemented Features
+## Key Features
 
-- **Authentication & Isolation**
-  - User registration and login with `bcryptjs` password hashing (12 rounds) and signed JWT bearer tokens.
-  - Strict per-user ownership isolation across documents, chunks, search results, conversations, and analytics.
-  - Rate limiting (`express-rate-limit`), security headers (`helmet`), CORS configuration, Zod request validation, and secret-redacting structured logging.
-- **Legal Document Ingestion & Management**
-  - PDF upload with Multer size limits and `%PDF-` magic-byte verification.
-  - Page-preserving extraction (`pdfjs-dist` locally; optional Python FastAPI + `pypdf` microservice).
-  - Legal text normalization (ligatures, soft hyphenation, standalone page numbers, repeated running headers/footers).
-  - Section-aware chunking with configurable overlap and preserved `pageStart`/`pageEnd` and `sectionHeading` metadata.
-  - Document listing, filtering, chunk viewer, original PDF inline viewer, and cascading deletion of files + chunks + index entries.
-- **Hybrid Search (Reciprocal Rank Fusion)**
-  - Supports `hybrid`, `keyword`, and `semantic` retrieval modes.
-  - Filters by `documentType`, `jurisdiction`, and `documentIds`.
-  - XSS-safe highlighted passages rendered as React nodes (never `dangerouslySetInnerHTML`).
-  - Automatic graceful fallback to lexical BM25 retrieval when `GEMINI_API_KEY` is not configured.
-- **AI Research Assistant (RAG + Citation Verification)**
-  - Multi-turn conversational threads persisted in MongoDB.
-  - Scope questions to specific uploaded documents.
-  - **Prompt-injection isolation**: uploaded PDF text is wrapped in `<untrusted_document_passage>` tags with boundary-tag neutralization and strict system instructions.
-  - **Post-generation citation verifier**: checks every proposed citation against retrieved `chunkId`, `documentId`, and quote overlap, rejecting fabricated or ungrounded citations before responding.
-  - Explicit `insufficientEvidence` handling when retrieved passages do not support an answer.
-- **Legal Document Intelligence & Comparison**
-  - Extractive baseline intelligence immediately upon upload (summary, key concepts, section headings, statutes referenced, parties, court/citation metadata).
-  - On-demand **Gemini AI analysis** (`POST /api/documents/:id/analyze`) with structured JSON output.
-  - Compare 2–5 ready documents in either **Extractive Baseline** mode or **Gemini AI Comparative Synthesis** mode.
-- **Research Dashboard**
-  - Real-time metrics aggregated from MongoDB (documents, pages, chunks, searches, AI Q&As, vector coverage, corpus breakdown, recent search history, activity log, and runtime engine status).
-- **Responsive UI**
-  - React 18, Vite 6, TypeScript, Tailwind CSS with responsive sidebar navigation, mobile drawer, persistent light/dark mode, and accessible components.
+- **Authentication & Data Isolation:** Register/login with `bcryptjs` password hashing (12 rounds), signed JWT bearer tokens, protected routes, strict per-user ownership isolation across all queries/deletions, `helmet`, CORS, `express-rate-limit`, Zod validation, and secret-redacting structured logging.
+- **Legal Document Ingestion:** PDF upload with Multer size limits and `%PDF-` magic-byte checks, page-preserving text extraction (`pdfjs-dist` locally; optional Python FastAPI + `pypdf` microservice), legal text cleaning (ligatures, soft hyphens, standalone page numbers, repeated running headers/footers), section-aware chunking with overlap, inline PDF viewer, and cascading deletion.
+- **Hybrid Search (Reciprocal Rank Fusion):** Combines keyword search (Okapi BM25 / Elasticsearch) and semantic vector search (Gemini embeddings / Milvus) via RRF (`k = 60`), with filters (`documentType`, `jurisdiction`, `documentIds`), XSS-safe highlighted React `<mark>` snippets, and graceful fallback to BM25 when `GEMINI_API_KEY` is unconfigured.
+- **AI Research Assistant (RAG + Citation Verification):** Persistent multi-turn conversations, source-document scoping, `<untrusted_document_passage>` prompt-injection isolation, complete supporting excerpts (no arbitrary 500-character truncation), multi-page chunk page-number resolution, `matchMethod` (`exact` / `normalized` / `token-overlap`) badges, explicit `insufficientEvidence` handling, and bounded timeouts with elapsed-time loading UX.
+- **Legal Document Intelligence & Comparison:** Deterministic extractive baseline metadata upon upload + fast on-demand Gemini structured analysis (`GEMINI_FAST_MODEL` with low/minimal thinking and bounded timeout). Document comparison explicitly separates **Exact Concept Matches**, **Exact Statutory Citations**, and **Semantically Related Themes (AI-Identified)**.
+- **Research Dashboard:** Real MongoDB-aggregated metrics (documents, pages, chunks, searches, AI Q&As, vector coverage, corpus breakdown, recent searches, activity log, and runtime engine status).
+- **Responsive Accessible UI:** React 18, Vite 6, TypeScript, Tailwind CSS with responsive sidebar navigation, mobile drawer, high-contrast light and dark modes.
 
 ---
 
-## Technology Stack & Integration Status
+## Integration & Verification Status
 
-LexiSearch is designed to run comfortably on an **8 GB RAM development machine** while supporting full external service deployments via Docker Compose.
-
-| Layer | Technology | Status in Current Repo |
+| Component | Technology | Verification Status |
 | --- | --- | --- |
-| Frontend | React 18, Vite 6, TypeScript, Tailwind CSS, React Router, Lucide Icons | Implemented & verified (`tsc`, `vite build`, Vitest) |
-| Backend API | Node.js, Express.js, TypeScript, Zod, Multer, Helmet, JWT, bcryptjs | Implemented & verified (`tsc`, Vitest) |
-| Database | MongoDB 9.0 (local) / Mongo 8.0 (Docker & CI) via Mongoose | Implemented & verified against live local `mongod` |
-| LLM & Embeddings | Google Gemini API via `@google/genai` (`gemini-helium` Interactions API + `gemini-embedding-001`/`gemini-embedding-2`) | Implemented; verified with deterministic test provider (requires user's `GEMINI_API_KEY` for live API calls) |
-| Keyword Search | `LocalBm25KeywordAdapter` (in-process Okapi BM25) / `ElasticsearchKeywordAdapter` (`@elastic/elasticsearch`) | Local BM25 verified end-to-end; Elasticsearch adapter implemented & tested via client-level mocks (live daemon not installed on dev machine) |
-| Vector Database | `LocalMongoVectorAdapter` (MongoDB-persisted cosine similarity) / `MilvusVectorAdapter` (`@zilliz/milvus2-sdk-node` HNSW/COSINE) | Local Mongo vector adapter verified end-to-end; Milvus adapter implemented & tested via client-level mocks (live daemon not installed on dev machine) |
-| PDF Processing | `pdfjs-dist` (Node.js) / optional Python FastAPI + `pypdf` (`services/pdf-processor`) | Node `pdfjs-dist` verified end-to-end on real PDFs; Python service scaffolded for Docker deployment |
-| Containers & CI | Dockerfiles (backend, frontend, pdf-processor), `docker-compose.yml`, `docker-compose.lightweight.yml`, GitHub Actions CI | Configured & ready |
+| Backend API | Node.js, Express, TypeScript, Zod, Multer, JWT, bcryptjs | **Manually & automatically verified** (end-to-end smoke tested + Vitest) |
+| Database | MongoDB 9.0 (local) / Mongo 8.0 (Docker & CI) via Mongoose | **Verified live** against local MongoDB |
+| Google Gemini API | `@google/genai` (`gemini-helium` / `gemini-3.5-flash-lite` + `gemini-embedding-001`) | **Manually smoke tested** with user's configured key; automated tests use deterministic mock provider |
+| PDF Extraction (Local) | `pdfjs-dist` (Node.js) | **Verified live** on synthetic legal PDFs |
+| Keyword Search (Local) | `LocalBm25KeywordAdapter` (in-process Okapi BM25) | **Verified live** end-to-end |
+| Vector Search (Local) | `LocalMongoVectorAdapter` (MongoDB-persisted cosine similarity) | **Verified live** end-to-end |
+| Frontend | React 18, Vite 6, TypeScript, Tailwind CSS | **Verified live** + production build + Vitest |
+| Elasticsearch | `ElasticsearchKeywordAdapter` (`@elastic/elasticsearch`) | Implemented & unit/mock-tested only — **NOT live-tested** on a running Elasticsearch cluster |
+| Milvus | `MilvusVectorAdapter` (`@zilliz/milvus2-sdk-node` HNSW/COSINE) | Implemented & unit/mock-tested only — **NOT live-tested** on a running Milvus cluster |
+| Python PDF Microservice | FastAPI + `pypdf` (`services/pdf-processor`) | Implemented/scaffolded only — **NOT live-tested** (Python not installed on dev host) |
+| Docker Compose | `docker-compose.yml` & `docker-compose.lightweight.yml` | Configuration authored — **NOT live-tested** (Docker not installed on dev host) |
 
 ---
 
@@ -70,29 +49,29 @@ LexiSearch is designed to run comfortably on an **8 GB RAM development machine**
 
 ```mermaid
 flowchart LR
-    U[User Browser] --> FE["React + Vite + Tailwind (frontend/)"]
-    FE -->|REST / JWT| API["Express + TypeScript API (backend/)"]
+    U[User Browser] --> FE["React + Vite + Tailwind\n(frontend/)"]
+    FE -->|REST / JWT| API["Express + TypeScript API\n(backend/)"]
 
     API --> MONGO[("MongoDB\nUsers, Docs, Chunks,\nConversations, Audit")]
-    API --> PDF["PDF Extraction\npdfjs-dist (local) or\nFastAPI + pypdf"]
-    API --> KW["Keyword Search\nLocal BM25 or\nElasticsearch"]
-    API --> VEC["Vector Store\nLocal Mongo Cosine or\nMilvus (HNSW)"]
-    API --> GEM["Google Gemini API\n@google/genai\n(gemini-helium +\ngemini-embedding-001)"]
+    API --> PDF["PDF Extraction\npdfjs-dist (verified) |\nFastAPI + pypdf (Docker)"]
+    API --> KW["Keyword Search\nLocal BM25 (verified) |\nElasticsearch (adapter)"]
+    API --> VEC["Vector Store\nLocal Mongo Cosine (verified) |\nMilvus HNSW (adapter)"]
+    API --> GEM["Google Gemini API\n@google/genai\n(gemini-helium, gemini-3.5-flash-lite,\ngemini-embedding-001)"]
 ```
 
-### RAG Pipeline
+### RAG Pipeline & Hybrid Search (RRF)
 
-1. **Upload & Validation:** Multer accepts `.pdf` uploads and checks the `%PDF-` signature.
-2. **Extraction & Cleaning:** Text is extracted page by page; ligatures, hyphenated breaks, standalone page numbers, and repeated running headers/footers are cleaned.
-3. **Section-Aware Chunking:** Text is grouped along legal headings (`SECTION`, `ARTICLE`, `CLAUSE`, `RULE`, `CHAPTER`) with overlap while preserving `pageStart`, `pageEnd`, and `sectionHeading`.
-4. **Dual Indexing:** Chunks are indexed for keyword retrieval (BM25 / Elasticsearch) and, when `GEMINI_API_KEY` is configured, embedded with Gemini and upserted into the vector store (local Mongo / Milvus).
-5. **Hybrid Retrieval (RRF):** Incoming queries run keyword and semantic searches in parallel and fuse rankings using **Reciprocal Rank Fusion**:
-   $$\text{RRF}(d) = w_{\text{kw}} \cdot \frac{1}{k + \text{rank}_{\text{kw}}(d)} + w_{\text{vec}} \cdot \frac{1}{k + \text{rank}_{\text{vec}}(d)} \quad (k = 60)$$
-6. **Prompt-Safe Generation & Citation Verification:** Retrieved chunks are placed inside `<untrusted_document_passage>` tags to prevent prompt injection. Gemini returns structured JSON containing the answer, `insufficientEvidence`, and proposed citations. Each citation is verified against the retrieved chunk IDs, document IDs, and quote overlap; unsupported citations are stripped.
+1. **Upload & Validation:** Multer accepts `.pdf` uploads and checks the `%PDF-` magic-byte signature.
+2. **Extraction & Cleaning:** Page-by-page text extraction; normalizes ligatures/hyphens and removes standalone page numbers and repeated running headers/footers.
+3. **Section-Aware Chunking:** Splits along legal headings (`SECTION`, `ARTICLE`, `CLAUSE`, `RULE`, `CHAPTER`) with overlap while preserving `pageStart`, `pageEnd`, and `sectionHeading`.
+4. **Dual Indexing:** Chunks are indexed for keyword search and, when `GEMINI_API_KEY` is configured, embedded and persisted to the vector store.
+5. **Hybrid Retrieval (RRF):** Combines keyword and semantic rankings using **Reciprocal Rank Fusion** ($k = 60$):
+   $$\text{RRF}(d) = w_{\text{kw}} \cdot \frac{1}{k + \text{rank}_{\text{kw}}(d)} + w_{\text{vec}} \cdot \frac{1}{k + \text{rank}_{\text{vec}}(d)}$$
+6. **Prompt-Safe Generation & Citation Verification:** Retrieved chunks are placed inside `<untrusted_document_passage>` delimiters with boundary-tag neutralization. Every proposed citation is verified against retrieved chunk IDs, document IDs, and quote support (`exact`, `normalized`, or strict `>= 80%` `token-overlap` with `>= 4` tokens). Complete supporting excerpts are preserved without mid-sentence truncation, and verification explicitly notes it validates **quotation provenance**, not full legal entailment.
 
 ---
 
-## Quick Start (Local 8 GB RAM Mode)
+## Local Setup (8 GB RAM Mode)
 
 ### Prerequisites
 - Node.js `>= 20.0.0` and npm
@@ -105,25 +84,23 @@ cp .env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-Edit `backend/.env` and set:
-- `JWT_SECRET`: a strong random string (32+ characters).
-- `GEMINI_API_KEY`: your API key from [Google AI Studio](https://aistudio.google.com/app/apikey). *(Optional to start browsing/uploading/keyword search; required for semantic search, RAG Q&A, and Gemini intelligence analysis.)*
-- Leave `SEARCH_BACKEND=local`, `VECTOR_BACKEND=local`, and `PDF_PROCESSOR_MODE=local` for lightweight local development.
+Edit `backend/.env`:
+- `JWT_SECRET`: strong random string (32+ characters).
+- `GEMINI_API_KEY`: API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
+- `GEMINI_MODEL=gemini-helium` (RAG Q&A & comparison)
+- `GEMINI_FAST_MODEL=gemini-3.5-flash-lite` (fast structured document analysis)
+- `GEMINI_THINKING_LEVEL=low` (controls reasoning latency; `minimal` is automatically used for flash-lite extraction and downgraded to `low` for models that do not support `minimal`)
+- `GEMINI_TIMEOUT_MS=45000` (bounded upstream timeout; returns HTTP `504` on expiry)
+- Keep `SEARCH_BACKEND=local`, `VECTOR_BACKEND=local`, and `PDF_PROCESSOR_MODE=local`.
 
-> Never commit `backend/.env` or any file containing real credentials. `.gitignore` excludes all `.env*` files except `.env.example`.
+> Never commit `backend/.env` or any file containing real credentials.
 
-### 2. Install Dependencies
+### 2. Install & Run
 
 ```bash
 npm --prefix backend install
 npm --prefix frontend install
-```
 
-### 3. Run Development Servers
-
-In two terminals:
-
-```bash
 # Terminal 1 — Backend API (http://localhost:5000)
 npm run dev:backend
 
@@ -131,99 +108,77 @@ npm run dev:backend
 npm run dev:frontend
 ```
 
-### 4. Try Original Sample Legal PDFs
+### 3. Synthetic Sample Legal Documents
 
-Three original, educational legal PDFs are included in `sample-docs/`:
+Three **original, synthetic educational sample PDFs** (not real court rulings or proprietary content) are included in `sample-docs/`:
 - `01-apex-court-constitutional-privacy-judgment.pdf`
 - `02-model-software-licensing-and-data-agreement.pdf`
 - `03-digital-evidence-and-procedure-act-extract.pdf`
 
-You can regenerate them anytime with `npm --prefix backend run generate:samples`.
+Regenerate with `npm --prefix backend run generate:samples`.
 
 ---
 
-## Docker Deployment Profiles
+## Screenshots Guidance (For Portfolio Presentation)
 
-### Lightweight Stack (MongoDB + Backend, < 1 GB RAM)
-```bash
-docker compose -f docker-compose.lightweight.yml up --build
-```
+To capture clean screenshots for this README after launching locally:
+1. `docs/screenshots/dashboard.png` — Research Dashboard showing real document counts, corpus chart, and engine status (light or dark mode).
+2. `docs/screenshots/search.png` — Hybrid Search results with highlighted passages and RRF score badges.
+3. `docs/screenshots/assistant.png` — AI Research Assistant showing an expanded **Quote Verified** citation card with complete supporting excerpt and page reference.
+4. `docs/screenshots/compare.png` — Compare Docs view showing **Exact Concept Matches**, **Exact Statutory Citations**, and **Semantically Related Themes** in dark mode.
 
-### Full External-Service Stack (MongoDB + Elasticsearch + Milvus + Python PDF Processor + Backend + Frontend)
-```bash
-export JWT_SECRET="replace-with-32-plus-char-random-secret"
-export GEMINI_API_KEY="your-gemini-api-key"
-docker compose up --build
-```
+*(No fabricated screenshots are committed to this repository.)*
 
 ---
 
-## REST API Reference
+## REST API Overview
 
-All endpoints except `/api/health*` and `/api/auth/register|login` require `Authorization: Bearer <jwt>`.
+All routes except `/api/health*` and `/api/auth/register|login` require `Authorization: Bearer <jwt>`.
 
-| Method | Endpoint | Description |
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | Service liveness check |
-| `GET` | `/api/health/ready` | Database connectivity & active engine status |
-| `POST` | `/api/auth/register` | Create account (returns user + JWT) |
-| `POST` | `/api/auth/login` | Authenticate user (returns user + JWT) |
-| `GET` | `/api/auth/me` | Current authenticated user profile |
-| `POST` | `/api/documents/upload` | Upload PDF (`multipart/form-data` field `file`) |
-| `GET` | `/api/documents` | List documents with type/status/search filters |
-| `GET` | `/api/documents/:id` | Get document details, metadata & extracted pages |
-| `GET` | `/api/documents/:id/chunks` | Paginated chunk list with page provenance |
+| `GET` | `/api/health` / `/api/health/ready` | Liveness and readiness + active backend info |
+| `POST` | `/api/auth/register` / `/api/auth/login` | Account creation and JWT login |
+| `GET` | `/api/auth/me` | Authenticated user profile |
+| `POST` | `/api/documents/upload` | Upload & process PDF (`file` field) |
+| `GET` | `/api/documents` | List documents with filters |
+| `GET` | `/api/documents/:id` | Document detail & extracted pages |
+| `GET` | `/api/documents/:id/chunks` | Paginated chunks with page provenance |
 | `GET` | `/api/documents/:id/file` | Stream original PDF inline |
-| `DELETE` | `/api/documents/:id` | Delete document, PDF file, chunks & index entries |
-| `POST` | `/api/documents/:id/analyze` | Run Gemini structured intelligence extraction |
+| `DELETE` | `/api/documents/:id` | Delete document, PDF, chunks & index entries |
+| `POST` | `/api/documents/:id/analyze` | Fast Gemini structured intelligence analysis |
 | `POST` | `/api/documents/:id/reindex` | Re-run lexical & vector indexing |
-| `POST` | `/api/documents/compare` | Compare 2–5 documents (`mode: "extractive" \| "ai"`) |
-| `POST` | `/api/search` | Hybrid / keyword / semantic search with RRF ranking |
-| `POST` | `/api/chat/ask` | Ask citation-verified RAG question |
-| `GET` | `/api/chat/conversations` | List saved research conversations |
-| `GET` | `/api/chat/conversations/:id` | Load conversation transcript & citations |
+| `POST` | `/api/documents/compare` | Compare 2–5 documents (`extractive` or `ai`) |
+| `POST` | `/api/search` | Hybrid / keyword / semantic search |
+| `POST` | `/api/chat/ask` | Citation-verified RAG question answering |
+| `GET` | `/api/chat/conversations` | List saved conversation threads |
+| `GET` | `/api/chat/conversations/:id` | Load conversation transcript |
 | `DELETE` | `/api/chat/conversations/:id` | Delete conversation thread |
-| `GET` | `/api/dashboard/summary` | Real MongoDB-backed analytics & activity summary |
+| `GET` | `/api/dashboard/summary` | Real MongoDB analytics summary |
 
 ---
 
 ## Testing & Retrieval Evaluation
 
 ```bash
-# Typecheck backend + frontend
 npm run typecheck
-
-# Production builds
 npm run build
-
-# Run retrieval evaluation benchmark on sample PDFs (Recall@5, MRR, Keyword Coverage)
 npm run eval:retrieval
-
-# Run all backend & frontend Vitest suites
 npm test
 ```
 
-Latest verified benchmark output (`npm run eval:retrieval`):
+Latest verified benchmark (`npm run eval:retrieval` on the 3 synthetic sample PDFs, 4 queries):
 - **Recall@5:** `1.00`
 - **Mean Reciprocal Rank (MRR):** `1.00`
 - **Average Keyword Coverage:** `1.00`
 
-Latest verified test results:
-- **Backend:** 7 test files, 27 tests passed (against local MongoDB 9.0.8)
-- **Frontend:** 2 test files, 2 tests passed
+*(Note: This is a small synthetic smoke benchmark. Larger public-domain legal corpora should be added before drawing generalization conclusions.)*
 
 ---
 
 ## Known Limitations
 
-- **Scanned image-only PDFs:** OCR (e.g., Tesseract) is not currently integrated; PDFs without embedded text return a clear `400` validation error.
-- **External service verification:** Elasticsearch, Milvus, and the Python FastAPI PDF microservice are implemented and tested via adapters/unit tests, but were not run as live containers on the 8 GB Windows development host (where Docker and Python are not installed).
-- **Live Gemini API calls:** Require configuring a personal `GEMINI_API_KEY` in `backend/.env`.
-
-## Future Improvements
-
-- Add OCR pipeline for scanned court judgments.
-- Run full live end-to-end tests against Dockerized Elasticsearch and Milvus in CI or a larger dev environment.
-- Add streaming SSE responses to the AI Research Assistant.
-- Add inline PDF text-box highlighting when clicking a verified citation.
-- Expand retrieval evaluation dataset with larger public-domain court judgment corpora.
+- **Scanned image-only PDFs:** OCR is not integrated; PDFs without embedded text return `400`.
+- **Live external services:** Elasticsearch, Milvus, Docker Compose, and the Python FastAPI PDF service are implemented/configured but **not live-tested** on the 8 GB Windows host.
+- **Quote vs. claim verification:** Automated verification proves the cited quotation exists in the retrieved chunk and maps to the cited document/page; it does not mathematically prove semantic entailment of every legal inference drawn by the LLM.
+- **Small evaluation corpus:** Retrieval metrics reflect the 3 synthetic sample PDFs.
