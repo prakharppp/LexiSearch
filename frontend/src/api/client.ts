@@ -42,21 +42,46 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs, ...fetchInit } = init;
   const token = getStoredToken();
-  const headers = new Headers(init.headers);
+  const headers = new Headers(fetchInit.headers);
 
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+  if (!(fetchInit.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers
-  });
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...fetchInit,
+      headers,
+      signal: fetchInit.signal ?? controller?.signal
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(
+        `Request timed out after ${Math.round((timeoutMs ?? 60000) / 1000)}s. Please try again.`,
+        504,
+        'REQUEST_TIMEOUT'
+      );
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
@@ -169,19 +194,21 @@ export const apiClient = {
       documentId: string;
       intelligence: DocumentIntelligence;
       model: string;
+      latencyMs?: number;
       disclaimer: string;
-    }>(`/documents/${id}/analyze`, { method: 'POST' }),
+    }>(`/documents/${id}/analyze`, { method: 'POST', timeoutMs: 60000 }),
 
   reindexDocument: (id: string) =>
     request<{ documentId: string; indexStatus: { lexical: string; vector: string } }>(
       `/documents/${id}/reindex`,
-      { method: 'POST' }
+      { method: 'POST', timeoutMs: 60000 }
     ),
 
   compareDocuments: (documentIds: string[], mode: 'extractive' | 'ai' = 'extractive') =>
     request<DocumentComparisonResponse>('/documents/compare', {
       method: 'POST',
-      body: JSON.stringify({ documentIds, mode })
+      body: JSON.stringify({ documentIds, mode }),
+      timeoutMs: mode === 'ai' ? 60000 : 15000
     }),
 
   search: (payload: {
@@ -194,7 +221,8 @@ export const apiClient = {
   }) =>
     request<HybridSearchResponse>('/search', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      timeoutMs: 30000
     }),
 
   askResearch: (payload: {
@@ -207,7 +235,8 @@ export const apiClient = {
   }) =>
     request<AskResponse>('/chat/ask', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      timeoutMs: 60000
     }),
 
   listConversations: () =>

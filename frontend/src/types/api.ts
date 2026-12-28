@@ -120,6 +120,9 @@ export interface DocumentComparisonResponse {
   }>;
   sharedConcepts: string[];
   sharedStatutes: string[];
+  exactSharedConcepts?: string[];
+  exactSharedStatutes?: string[];
+  semanticSharedThemes?: string[];
   uniqueConceptsByDoc: Record<string, string[]>;
   analysisMode: 'extractive' | 'gemini';
   aiComparison?: {
@@ -130,6 +133,7 @@ export interface DocumentComparisonResponse {
     risksOrGaps: string[];
   };
   model?: string;
+  latencyMs?: number;
   disclaimer: string;
 }
 
@@ -171,8 +175,13 @@ export interface VerifiedCitation {
   documentId: string;
   documentTitle: string;
   pageNumber: number;
+  pageStart?: number;
+  pageEnd?: number;
   sectionHeading?: string;
   quote: string;
+  fullExcerpt?: string;
+  quoteMatchMethod?: 'exact' | 'normalized' | 'token-overlap';
+  verificationScope?: 'quote-only';
   relevanceReason: string;
   verified: boolean;
 }
@@ -181,6 +190,7 @@ export interface CitationVerificationSummary {
   totalProposed: number;
   verifiedCount: number;
   rejectedCount: number;
+  verificationNote?: string;
 }
 
 export interface ChatMessage {
@@ -193,6 +203,7 @@ export interface ChatMessage {
   retrievedChunkCount?: number;
   model?: string;
   totalTokens?: number;
+  latencyMs?: number;
   createdAt: string;
 }
 
@@ -217,6 +228,7 @@ export interface AskResponse {
   }>;
   model: string;
   totalTokens?: number;
+  latencyMs?: number;
   disclaimer: string;
 }
 

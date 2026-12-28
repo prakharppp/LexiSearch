@@ -11,6 +11,16 @@ export function ComparePage(): React.ReactElement {
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<DocumentComparisonResponse | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!comparing) {
+      setElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [comparing]);
 
   useEffect(() => {
     apiClient
@@ -134,7 +144,7 @@ export function ComparePage(): React.ReactElement {
                 ) : (
                   <GitCompareArrows className="h-4 w-4" />
                 )}
-                Compare ({selectedIds.length})
+                {comparing ? `Comparing... (${elapsedSec}s)` : `Compare (${selectedIds.length})`}
               </button>
             </div>
           </div>
@@ -150,29 +160,36 @@ export function ComparePage(): React.ReactElement {
       {result && (
         <div className="space-y-6">
           {result.aiComparison && (
-            <section className="rounded-xl border border-brand-200 bg-brand-50/40 p-5 dark:border-brand-900/50 dark:bg-brand-950/20">
-              <h2 className="mb-2 text-sm font-semibold text-ink-900 dark:text-white">
-                AI Comparative Synthesis ({result.model})
-              </h2>
-              <p className="text-sm leading-relaxed text-ink-700 dark:text-ink-300">
+            <section className="rounded-xl border border-brand-200 bg-brand-50/70 p-5 dark:border-brand-700/70 dark:bg-brand-950/60">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink-900 dark:text-brand-100">
+                  AI Comparative Synthesis ({result.model})
+                </h2>
+                {result.latencyMs !== undefined && (
+                  <span className="rounded bg-brand-100 px-2 py-0.5 font-mono text-[11px] text-brand-800 dark:bg-brand-900/80 dark:text-brand-200">
+                    {(result.latencyMs / 1000).toFixed(1)}s
+                  </span>
+                )}
+              </div>
+              <p className="text-sm leading-relaxed text-ink-800 dark:text-ink-100">
                 {result.aiComparison.executiveSummary}
               </p>
               {result.aiComparison.keyDifferences.length > 0 && (
                 <div className="mt-4 overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-ink-200 dark:border-ink-700">
+                    <thead className="border-b border-brand-200 text-ink-700 dark:border-brand-800 dark:text-brand-200">
                       <tr>
                         <th className="py-2 pr-4 font-semibold">Dimension</th>
                         <th className="py-2 font-semibold">Comparison</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-ink-200/70 dark:divide-ink-800">
+                    <tbody className="divide-y divide-brand-200/70 dark:divide-brand-900/80">
                       {result.aiComparison.keyDifferences.map((diff, i) => (
                         <tr key={i}>
                           <td className="py-2 pr-4 font-medium text-ink-900 dark:text-white">
                             {diff.dimension}
                           </td>
-                          <td className="py-2 text-ink-700 dark:text-ink-300">{diff.comparison}</td>
+                          <td className="py-2 text-ink-700 dark:text-ink-200">{diff.comparison}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -182,19 +199,22 @@ export function ComparePage(): React.ReactElement {
             </section>
           )}
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             <section className="rounded-xl border border-ink-200 bg-white p-5 dark:border-ink-800 dark:bg-ink-900">
-              <h3 className="mb-2 text-sm font-semibold text-ink-900 dark:text-white">
-                Shared Legal Concepts
+              <h3 className="mb-1 text-sm font-semibold text-ink-900 dark:text-white">
+                Exact Concept Matches
               </h3>
-              {result.sharedConcepts.length === 0 ? (
-                <p className="text-xs text-ink-500">No overlapping concepts detected.</p>
+              <p className="mb-3 text-[11px] text-ink-500 dark:text-ink-400">
+                Identical legal terms extracted across 2+ documents.
+              </p>
+              {(result.exactSharedConcepts ?? result.sharedConcepts).length === 0 ? (
+                <p className="text-xs text-ink-500 dark:text-ink-400">No exact overlapping concepts detected.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {result.sharedConcepts.map((c) => (
+                  {(result.exactSharedConcepts ?? result.sharedConcepts).map((c) => (
                     <span
                       key={c}
-                      className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-700/60"
                     >
                       {c}
                     </span>
@@ -204,19 +224,49 @@ export function ComparePage(): React.ReactElement {
             </section>
 
             <section className="rounded-xl border border-ink-200 bg-white p-5 dark:border-ink-800 dark:bg-ink-900">
-              <h3 className="mb-2 text-sm font-semibold text-ink-900 dark:text-white">
-                Shared Statutes Referenced
+              <h3 className="mb-1 text-sm font-semibold text-ink-900 dark:text-white">
+                Exact Statutory Citations
               </h3>
-              {result.sharedStatutes.length === 0 ? (
-                <p className="text-xs text-ink-500">No overlapping statutory citations detected.</p>
+              <p className="mb-3 text-[11px] text-ink-500 dark:text-ink-400">
+                Same statute/article referenced in multiple documents.
+              </p>
+              {(result.exactSharedStatutes ?? result.sharedStatutes).length === 0 ? (
+                <p className="text-xs text-ink-500 dark:text-ink-400">No overlapping statutory citations detected.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {result.sharedStatutes.map((s) => (
+                  {(result.exactSharedStatutes ?? result.sharedStatutes).map((s) => (
                     <span
                       key={s}
-                      className="rounded bg-ink-100 px-2 py-0.5 font-mono text-xs text-ink-800 dark:bg-ink-800 dark:text-ink-200"
+                      className="rounded bg-ink-100 px-2 py-0.5 font-mono text-xs text-ink-800 dark:bg-ink-800 dark:text-ink-100"
                     >
                       {s}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-ink-200 bg-white p-5 dark:border-ink-800 dark:bg-ink-900">
+              <h3 className="mb-1 text-sm font-semibold text-ink-900 dark:text-white">
+                Semantically Related Themes
+              </h3>
+              <p className="mb-3 text-[11px] text-ink-500 dark:text-ink-400">
+                Broader AI-identified themes (may use different wording).
+              </p>
+              {!result.semanticSharedThemes || result.semanticSharedThemes.length === 0 ? (
+                <p className="text-xs text-ink-500 dark:text-ink-400">
+                  {result.analysisMode === 'gemini'
+                    ? 'No additional semantic themes beyond exact matches.'
+                    : 'Run Gemini AI Analysis to identify semantically related themes.'}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {result.semanticSharedThemes.map((theme) => (
+                    <span
+                      key={theme}
+                      className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-800 dark:bg-brand-900/70 dark:text-brand-100 dark:ring-1 dark:ring-brand-600/60"
+                    >
+                      {theme}
                     </span>
                   ))}
                 </div>

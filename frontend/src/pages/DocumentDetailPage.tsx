@@ -23,8 +23,18 @@ export function DocumentDetailPage(): React.ReactElement {
   const [activeTab, setActiveTab] = useState<Tab>('intelligence');
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<'analyze' | 'reindex' | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!busyAction) {
+      setElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [busyAction]);
 
   useEffect(() => {
     let active = true;
@@ -75,7 +85,8 @@ export function DocumentDetailPage(): React.ReactElement {
     try {
       const res = await apiClient.analyzeDocument(id);
       setDoc((prev) => (prev ? { ...prev, intelligence: res.intelligence } : prev));
-      setNotice(`Gemini intelligence analysis updated using ${res.model}.`);
+      const timing = res.latencyMs !== undefined ? ` in ${(res.latencyMs / 1000).toFixed(1)}s` : '';
+      setNotice(`Gemini intelligence analysis updated using ${res.model}${timing}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Analysis failed');
     } finally {
@@ -187,7 +198,7 @@ export function DocumentDetailPage(): React.ReactElement {
             ) : (
               <Sparkles className="h-3.5 w-3.5" />
             )}
-            Run Gemini Analysis
+            {busyAction === 'analyze' ? `Analyzing... (${elapsedSec}s)` : 'Run Gemini Analysis'}
           </button>
         </div>
       </div>
