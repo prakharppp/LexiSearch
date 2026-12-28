@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
@@ -26,6 +27,19 @@ export function errorHandler(
         code: err.code,
         message: err.message,
         ...(err.details ? { details: err.details } : {})
+      }
+    });
+    return;
+  }
+
+  if (err instanceof multer.MulterError) {
+    const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
+    res.status(isTooLarge ? 413 : 400).json({
+      error: {
+        code: isTooLarge ? 'FILE_TOO_LARGE' : 'UPLOAD_ERROR',
+        message: isTooLarge
+          ? `Uploaded PDF exceeds maximum size of ${Math.round(env.maxFileSizeBytes / (1024 * 1024))} MB`
+          : err.message
       }
     });
     return;

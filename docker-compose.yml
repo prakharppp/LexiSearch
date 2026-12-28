@@ -79,6 +79,20 @@ services:
     volumes:
       - lexisearch_milvus_data:/var/lib/milvus
 
+  pdf-processor:
+    build:
+      context: ./services/pdf-processor
+      dockerfile: Dockerfile
+    container_name: lexisearch-pdf-processor
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
@@ -92,6 +106,8 @@ services:
         condition: service_healthy
       milvus:
         condition: service_started
+      pdf-processor:
+        condition: service_healthy
     ports:
       - "5000:5000"
     environment:
@@ -106,7 +122,8 @@ services:
       VECTOR_BACKEND: milvus
       ELASTICSEARCH_URL: http://elasticsearch:9200
       MILVUS_ADDRESS: milvus:19530
-      PDF_PROCESSOR_MODE: local
+      PDF_PROCESSOR_MODE: python-service
+      PDF_PROCESSOR_URL: http://pdf-processor:8001
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
     volumes:
       - lexisearch_uploads:/app/uploads

@@ -1,4 +1,4 @@
-import mongoose, { Document, Schema, Types } from 'mongoose';
+import mongoose, { Document, type Model, Schema, Types } from 'mongoose';
 
 export type ActivityActionType =
   | 'auth.register'
@@ -57,6 +57,6 @@ const auditActivitySchema = new Schema<IAuditActivity>(
 
 auditActivitySchema.index({ userId: 1, createdAt: -1 });
 
-export const AuditActivityModel =
-  mongoose.models.AuditActivity ||
+export const AuditActivityModel: Model<IAuditActivity> =
+  (mongoose.models.AuditActivity as Model<IAuditActivity> | undefined) ||
   mongoose.model<IAuditActivity>('AuditActivity', auditActivitySchema);

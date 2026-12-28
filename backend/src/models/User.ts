@@ -1,4 +1,4 @@
-import mongoose, { Document, Schema } from 'mongoose';
+import mongoose, { Document, type Model, Schema } from 'mongoose';
 
 export type UserRole = 'researcher' | 'admin';
 
@@ -77,4 +77,5 @@ userSchema.methods.toPublicJSON = function toPublicJSON(this: IUser): PublicUser
   };
 };
 
-export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', userSchema);
+export const UserModel: Model<IUser> =
+  (mongoose.models.User as Model<IUser> | undefined) || mongoose.model<IUser>('User', userSchema);
