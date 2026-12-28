@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import { getDatabaseStatus } from '../db/mongoose.js';
+import { getAiProvider } from '../services/gemini.service.js';
 
 export const healthRouter = Router();
 
@@ -26,7 +27,7 @@ healthRouter.get('/ready', (_req, res) => {
       searchBackend: env.searchBackend,
       vectorBackend: env.vectorBackend,
       pdfProcessorMode: env.pdfProcessorMode,
-      geminiConfigured: env.isGeminiConfigured,
+      geminiConfigured: getAiProvider().isConfigured(),
       geminiModel: env.geminiModel,
       embeddingModel: env.geminiEmbeddingModel,
       embeddingDimensions: env.geminiEmbeddingDimensions

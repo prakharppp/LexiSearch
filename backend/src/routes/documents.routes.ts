@@ -12,6 +12,11 @@ import {
   ingestUploadedPdf,
   listUserDocuments
 } from '../services/document.service.js';
+import { reindexUserDocument } from '../services/hybridSearch.service.js';
+import {
+  analyzeDocumentWithGemini,
+  compareDocumentsWithGemini
+} from '../services/intelligence.service.js';
 import { BadRequestError } from '../utils/errors.js';
 
 export const documentsRouter = Router();
@@ -51,7 +56,8 @@ const chunksQuerySchema = z.object({
 });
 
 const compareBodySchema = z.object({
-  documentIds: z.array(z.string().min(1)).min(2).max(5)
+  documentIds: z.array(z.string().min(1)).min(2).max(5),
+  mode: z.enum(['extractive', 'ai']).default('extractive')
 });
 
 documentsRouter.post(
@@ -127,13 +133,34 @@ documentsRouter.post(
   validate({ body: compareBodySchema }),
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const result = await compareUserDocumentsBaseline(req.body.documentIds, req.user!.id);
+      const result =
+        req.body.mode === 'ai'
+          ? await compareDocumentsWithGemini(req.body.documentIds, req.user!.id)
+          : await compareUserDocumentsBaseline(req.body.documentIds, req.user!.id);
       res.json(result);
     } catch (err) {
       next(err);
     }
   }
 );
+
+documentsRouter.post('/:id/analyze', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await analyzeDocumentWithGemini(req.params.id, req.user!.id);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+documentsRouter.post('/:id/reindex', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await reindexUserDocument(req.params.id, req.user!.id);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
 documentsRouter.get('/:id', async (req: AuthenticatedRequest, res, next) => {
   try {
