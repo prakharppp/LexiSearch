@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimiter.js';
 import { authRouter } from './routes/auth.routes.js';
+import { documentsRouter } from './routes/documents.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 
 export function createApp(): express.Express {
@@ -32,6 +33,7 @@ export function createApp(): express.Express {
   app.use('/api', apiRateLimiter);
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/documents', documentsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
