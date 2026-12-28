@@ -73,7 +73,7 @@ export function normalizeLegalText(input: string): string {
 }
 
 /**
- * Strips lines that repeat verbatim at the top or bottom of >= 3 pages (running headers/footers).
+ * Strips lines that repeat verbatim at the top or bottom across pages (running headers/footers).
  */
 export function cleanPages(rawPages: RawExtractedPage[]): CleanedPage[] {
   const normalized = rawPages.map((p) => ({
@@ -81,7 +81,7 @@ export function cleanPages(rawPages: RawExtractedPage[]): CleanedPage[] {
     lines: normalizeLegalText(p.rawText).split('\n')
   }));
 
-  if (normalized.length >= 3) {
+  if (normalized.length >= 2) {
     const headerCounts = new Map<string, number>();
     const footerCounts = new Map<string, number>();
 
@@ -98,7 +98,8 @@ export function cleanPages(rawPages: RawExtractedPage[]): CleanedPage[] {
       }
     }
 
-    const threshold = Math.max(3, Math.ceil(normalized.length * 0.6));
+    const threshold =
+      normalized.length === 2 ? 2 : Math.max(3, Math.ceil(normalized.length * 0.6));
     const repeatedHeaders = new Set(
       [...headerCounts.entries()].filter(([, count]) => count >= threshold).map(([line]) => line)
     );

@@ -6,10 +6,20 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimiter.js';
 import { authRouter } from './routes/auth.routes.js';
+import { chatRouter } from './routes/chat.routes.js';
+import { dashboardRouter } from './routes/dashboard.routes.js';
 import { documentsRouter } from './routes/documents.routes.js';
 import { healthRouter } from './routes/health.routes.js';
+import { searchRouter } from './routes/search.routes.js';
+import { registerDocumentIndexHooks } from './services/document.service.js';
+import { deleteDocumentFromIndexes, indexDocumentChunks } from './services/hybridSearch.service.js';
 
 export function createApp(): express.Express {
+  registerDocumentIndexHooks({
+    onDocumentIndexed: indexDocumentChunks,
+    onDocumentDeleted: deleteDocumentFromIndexes
+  });
+
   const app = express();
 
   app.disable('x-powered-by');
@@ -34,6 +44,9 @@ export function createApp(): express.Express {
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/documents', documentsRouter);
+  app.use('/api/search', searchRouter);
+  app.use('/api/chat', chatRouter);
+  app.use('/api/dashboard', dashboardRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
