@@ -7,6 +7,7 @@ import {
   LegalDocumentModel,
   type LegalDocumentType
 } from '../models/LegalDocument.js';
+import { env } from '../config/env.js';
 import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
 import { isSectionHeading } from './chunking.service.js';
 import { getAiProvider } from './gemini.service.js';
@@ -390,7 +391,7 @@ export async function analyzeDocumentWithGemini(documentId: string, ownerId: str
     },
     validator: geminiIntelligenceSchema,
     useFastModel: true,
-    thinkingLevel: 'minimal'
+    deadlineAt: Date.now() + Math.min(env.geminiTimeoutMs, 45000)
   });
 
   const maxPage = Math.max(1, doc.pageCount);
@@ -519,7 +520,8 @@ export async function compareDocumentsWithGemini(documentIds: string[], ownerId:
       required: ['executiveSummary', 'sharedLegalThemes', 'keyDifferences', 'sharedStatutes', 'risksOrGaps']
     },
     validator: geminiComparisonSchema,
-    thinkingLevel: 'low'
+    useFastModel: true,
+    deadlineAt: Date.now() + Math.min(env.geminiTimeoutMs, 45000)
   });
 
   const exactConceptSet = new Set(baseline.exactSharedConcepts.map((c) => c.toLowerCase()));

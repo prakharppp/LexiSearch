@@ -1,7 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { GatewayTimeoutError, ServiceUnavailableError } from '../utils/errors.js';
+import {
+  GatewayTimeoutError,
+  ServiceUnavailableError,
+  TooManyRequestsError
+} from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 
 export type EmbeddingPurpose = 'document' | 'query';
@@ -16,6 +20,8 @@ export interface StructuredGenerationRequest<TSchema extends z.ZodTypeAny> {
   useFastModel?: boolean;
   thinkingLevel?: ThinkingLevelOption | 'default';
   timeoutMs?: number;
+  /** Absolute epoch ms deadline shared across retrieval, retries, and generation. */
+  deadlineAt?: number;
 }
 
 export interface StructuredGenerationResult<T> {
@@ -54,6 +60,18 @@ const MINIMAL_THINKING_SUPPORTED_MODELS = [
   'gemini-3-flash-preview'
 ];
 
+const LOW_PLUS_THINKING_SUPPORTED_MODELS = [
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash'
+];
+
+/**
+ * Returns a model-supported thinking_level or undefined when a model (e.g. gemini-helium
+ * or an unknown model ID) should use its server-side default without passing thinking_level.
+ */
 export function resolveThinkingLevel(
   model: string,
   requested?: ThinkingLevelOption | 'default'
@@ -61,11 +79,64 @@ export function resolveThinkingLevel(
   const effective = requested ?? env.geminiThinkingLevel;
   if (effective === 'default') return undefined;
 
-  const supportsMinimal = MINIMAL_THINKING_SUPPORTED_MODELS.some((m) => model.startsWith(m));
-  if (effective === 'minimal' && !supportsMinimal) {
-    return 'low';
+  const lower = model.trim().toLowerCase();
+  if (MINIMAL_THINKING_SUPPORTED_MODELS.some((m) => lower.startsWith(m))) {
+    return effective;
   }
-  return effective;
+  if (LOW_PLUS_THINKING_SUPPORTED_MODELS.some((m) => lower.startsWith(m))) {
+    return effective === 'minimal' ? 'low' : effective;
+  }
+
+  // Models such as gemini-helium reject explicit thinking_level parameters.
+  return undefined;
+}
+
+export function isQuotaOrRateLimitError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    const msg = String(err ?? '').toLowerCase();
+    return /\b429\b|resource_exhausted|quota|rate limit|too many requests/.test(msg);
+  }
+  const maybe = err as { status?: number; statusCode?: number; code?: number | string; message?: string };
+  if (maybe.status === 429 || maybe.statusCode === 429 || maybe.code === 429) {
+    return true;
+  }
+  const text = `${String(maybe.code ?? '')} ${maybe.message ?? ''}`.toLowerCase();
+  return /\b429\b|resource_exhausted|quota|rate limit|too many requests/.test(text);
+}
+
+export function mapGeminiError(err: unknown, model: string): Error {
+  if (err instanceof GatewayTimeoutError || err instanceof TooManyRequestsError || err instanceof ServiceUnavailableError) {
+    return err;
+  }
+  if (isQuotaOrRateLimitError(err)) {
+    return new TooManyRequestsError(
+      `Gemini API quota or rate limit exceeded for model "${model}". Please wait for the quota to reset or configure a different GEMINI_MODEL in backend/.env.`
+    );
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/abort|timeout|deadline exceeded/i.test(msg)) {
+    return new GatewayTimeoutError(
+      `Gemini request (${model}) timed out before completing.`
+    );
+  }
+  return err instanceof Error ? err : new ServiceUnavailableError(msg);
+}
+
+export function computeRemainingDeadlineMs(
+  deadlineAt: number | undefined,
+  fallbackTimeoutMs: number,
+  label: string
+): number {
+  if (deadlineAt === undefined) {
+    return fallbackTimeoutMs;
+  }
+  const remaining = deadlineAt - Date.now();
+  if (remaining < 1500) {
+    throw new GatewayTimeoutError(
+      `${label} exceeded the overall request deadline before completing.`
+    );
+  }
+  return Math.min(fallbackTimeoutMs, remaining);
 }
 
 export async function withTimeout<T>(
@@ -73,6 +144,11 @@ export async function withTimeout<T>(
   timeoutMs: number,
   label: string
 ): Promise<T> {
+  if (timeoutMs <= 0) {
+    throw new GatewayTimeoutError(
+      `${label} exceeded the overall request deadline before starting.`
+    );
+  }
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -146,12 +222,17 @@ export class GeminiAiProvider implements AiProvider {
       }
     }
 
-    const embedTimeoutMs = Math.min(env.geminiTimeoutMs, 25000);
-    const response = await withTimeout(
-      ai.models.embedContent({ model, contents, config }),
-      embedTimeoutMs,
-      'Gemini embedding request'
-    );
+    const embedTimeoutMs = Math.min(env.geminiTimeoutMs, 20000);
+    let response;
+    try {
+      response = await withTimeout(
+        ai.models.embedContent({ model, contents, config }),
+        embedTimeoutMs,
+        'Gemini embedding request'
+      );
+    } catch (err) {
+      throw mapGeminiError(err, model);
+    }
 
     const values = response.embeddings?.[0]?.values;
     if (!values || values.length === 0) {
@@ -186,7 +267,8 @@ export class GeminiAiProvider implements AiProvider {
   ): Promise<StructuredGenerationResult<z.infer<TSchema>>> {
     const ai = this.getClient();
     const model = request.useFastModel ? env.geminiFastModel : env.geminiModel;
-    const timeoutMs = request.timeoutMs ?? env.geminiTimeoutMs;
+    const baseTimeoutMs = request.timeoutMs ?? env.geminiTimeoutMs;
+    const deadlineAt = request.deadlineAt ?? Date.now() + baseTimeoutMs;
     const thinkingLevel = resolveThinkingLevel(
       model,
       request.thinkingLevel ?? (request.useFastModel ? 'minimal' : undefined)
@@ -195,6 +277,12 @@ export class GeminiAiProvider implements AiProvider {
     const startedAt = Date.now();
 
     const invoke = async (includeThinkingLevel: boolean) => {
+      const remainingMs = computeRemainingDeadlineMs(
+        deadlineAt,
+        baseTimeoutMs,
+        `Gemini request (${model})`
+      );
+
       const generationConfig: Record<string, unknown> = {
         temperature: request.temperature ?? 0.1
       };
@@ -215,7 +303,7 @@ export class GeminiAiProvider implements AiProvider {
             schema: request.jsonSchema
           }
         }),
-        timeoutMs,
+        remainingMs,
         `Gemini request (${model})`
       );
     };
@@ -224,19 +312,27 @@ export class GeminiAiProvider implements AiProvider {
     try {
       interaction = await invoke(Boolean(thinkingLevel));
     } catch (err) {
+      if (err instanceof GatewayTimeoutError || isQuotaOrRateLimitError(err)) {
+        throw mapGeminiError(err, model);
+      }
       const msg = err instanceof Error ? err.message : String(err);
       const isThinkingUnsupported =
         Boolean(thinkingLevel) &&
         /thinking_level|thinking level|unsupported|INVALID_ARGUMENT/i.test(msg);
 
       if (isThinkingUnsupported) {
-        logger.warn('Model rejected thinking_level; retrying once without it', {
+        logger.warn('Model rejected thinking_level; retrying once within remaining deadline', {
           model,
-          thinkingLevel
+          thinkingLevel,
+          remainingMs: Math.max(0, deadlineAt - Date.now())
         });
-        interaction = await invoke(false);
+        try {
+          interaction = await invoke(false);
+        } catch (retryErr) {
+          throw mapGeminiError(retryErr, model);
+        }
       } else {
-        throw err;
+        throw mapGeminiError(err, model);
       }
     }
 

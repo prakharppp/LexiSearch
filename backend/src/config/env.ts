@@ -25,12 +25,12 @@ const rawEnvSchema = z.object({
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().default('7d'),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-helium'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_FAST_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_THINKING_LEVEL: z
     .enum(['minimal', 'low', 'medium', 'high', 'default'])
-    .default('low'),
-  GEMINI_TIMEOUT_MS: z.coerce.number().int().min(5000).max(180000).default(45000),
+    .default('minimal'),
+  GEMINI_TIMEOUT_MS: z.coerce.number().int().min(5000).max(55000).default(40000),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   GEMINI_EMBEDDING_DIMENSIONS: z.coerce.number().int().min(128).max(3072).default(768),
   SEARCH_BACKEND: z.enum(['local', 'elasticsearch']).default('local'),

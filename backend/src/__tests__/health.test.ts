@@ -32,7 +32,7 @@ describe('Health and Error Handling Endpoints', () => {
     expect(res.body.database.status).toBe('connected');
     expect(res.body.engines.searchBackend).toBe('local');
     expect(res.body.engines.vectorBackend).toBe('local');
-    expect(res.body.engines.geminiModel).toBe('gemini-helium');
+    expect(res.body.engines.geminiModel).toBe('gemini-3.5-flash-lite');
     expect(res.body.disclaimer).toMatch(/educational/i);
     expect(JSON.stringify(res.body)).not.toMatch(/jwtSecret|geminiApiKey/i);
   });

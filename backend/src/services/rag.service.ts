@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import { AuditActivityModel } from '../models/AuditActivity.js';
 import {
   type CitationVerificationSummary,
@@ -8,7 +9,7 @@ import {
 } from '../models/Conversation.js';
 import { LegalDocumentModel } from '../models/LegalDocument.js';
 import { NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
-import { getAiProvider } from './gemini.service.js';
+import { computeRemainingDeadlineMs, getAiProvider } from './gemini.service.js';
 import {
   type HybridSearchResultItem,
   executeHybridSearch
@@ -266,6 +267,7 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
   }
 
   const ownerObjectId = new Types.ObjectId(input.ownerId);
+  const requestDeadlineAt = Date.now() + Math.min(env.geminiTimeoutMs, 45000);
 
   let conversation = input.conversationId
     ? await ConversationModel.findOne({
@@ -332,13 +334,15 @@ export async function askLegalResearchQuestion(input: AskResearchInput) {
       passages: retrievedPassages
     });
 
+    computeRemainingDeadlineMs(requestDeadlineAt, env.geminiTimeoutMs, 'RAG generation');
+
     const llmResult = await aiProvider.generateStructured({
       systemInstruction: prompt.systemInstruction,
       input: prompt.input,
       jsonSchema: ragJsonSchema,
       validator: ragModelOutputSchema,
       temperature: 0.1,
-      thinkingLevel: 'low'
+      deadlineAt: requestDeadlineAt
     });
 
     modelUsed = llmResult.model;

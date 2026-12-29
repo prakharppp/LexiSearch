@@ -62,3 +62,12 @@ export class GatewayTimeoutError extends AppError {
     super(message, 504, 'GATEWAY_TIMEOUT', details);
   }
 }
+
+export class TooManyRequestsError extends AppError {
+  constructor(
+    message = 'AI API quota or rate limit exceeded. Please wait or try a different Gemini model.',
+    details?: unknown
+  ) {
+    super(message, 429, 'QUOTA_EXCEEDED', details);
+  }
+}

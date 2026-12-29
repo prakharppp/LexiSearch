@@ -87,10 +87,10 @@ cp frontend/.env.example frontend/.env
 Edit `backend/.env`:
 - `JWT_SECRET`: strong random string (32+ characters).
 - `GEMINI_API_KEY`: API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
-- `GEMINI_MODEL=gemini-helium` (RAG Q&A & comparison)
+- `GEMINI_MODEL=gemini-3.5-flash-lite` (default generation model for RAG Q&A & comparison; configurable)
 - `GEMINI_FAST_MODEL=gemini-3.5-flash-lite` (fast structured document analysis)
-- `GEMINI_THINKING_LEVEL=low` (controls reasoning latency; `minimal` is automatically used for flash-lite extraction and downgraded to `low` for models that do not support `minimal`)
-- `GEMINI_TIMEOUT_MS=45000` (bounded upstream timeout; returns HTTP `504` on expiry)
+- `GEMINI_THINKING_LEVEL=minimal` (model-aware: sent only to models known to support it; automatically downgraded to `low` for Gemini 4 / 3.8 Flash and omitted for `gemini-helium` or unknown models)
+- `GEMINI_TIMEOUT_MS=40000` (overall backend deadline shorter than the 60s frontend timeout; returns HTTP `504` on expiry and HTTP `429` on quota exhaustion)
 - Keep `SEARCH_BACKEND=local`, `VECTOR_BACKEND=local`, and `PDF_PROCESSOR_MODE=local`.
 
 > Never commit `backend/.env` or any file containing real credentials.

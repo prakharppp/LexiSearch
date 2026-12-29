@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { loadEnv } from '../config/env.js';
 import {
+  computeRemainingDeadlineMs,
+  isQuotaOrRateLimitError,
+  mapGeminiError,
   resolveThinkingLevel,
   withTimeout
 } from '../services/gemini.service.js';
@@ -8,16 +12,51 @@ import {
   resolveAccuratePageNumber,
   verifyCitationsAgainstRetrieved
 } from '../services/rag.service.js';
-import { GatewayTimeoutError } from '../utils/errors.js';
+import { GatewayTimeoutError, TooManyRequestsError } from '../utils/errors.js';
 
 describe('Production-Readiness Regression Tests', () => {
-  describe('Gemini latency & timeout controls', () => {
-    it('downgrades minimal thinking_level to low for models that do not support minimal', () => {
+  describe('Gemini latency, thinking settings, deadlines, and quota handling', () => {
+    it('defaults generation and fast models to gemini-3.5-flash-lite with timeout shorter than frontend', () => {
+      const cfg = loadEnv({ NODE_ENV: 'test' });
+      expect(cfg.geminiModel).toBe('gemini-3.5-flash-lite');
+      expect(cfg.geminiFastModel).toBe('gemini-3.5-flash-lite');
+      expect(cfg.geminiThinkingLevel).toBe('minimal');
+      expect(cfg.geminiTimeoutMs).toBeLessThan(60000);
+    });
+
+    it('only emits model-supported thinking_level values and omits for gemini-helium or unknown models', () => {
       expect(resolveThinkingLevel('gemini-3.5-flash-lite', 'minimal')).toBe('minimal');
-      expect(resolveThinkingLevel('gemini-3.1-flash-lite', 'minimal')).toBe('minimal');
+      expect(resolveThinkingLevel('gemini-3.1-flash-lite', 'low')).toBe('low');
       expect(resolveThinkingLevel('gemini-4-hydrogen', 'minimal')).toBe('low');
-      expect(resolveThinkingLevel('gemini-helium', 'minimal')).toBe('low');
-      expect(resolveThinkingLevel('gemini-helium', 'default')).toBeUndefined();
+      expect(resolveThinkingLevel('gemini-3.8-flash', 'minimal')).toBe('low');
+      expect(resolveThinkingLevel('gemini-helium', 'low')).toBeUndefined();
+      expect(resolveThinkingLevel('gemini-helium', 'minimal')).toBeUndefined();
+      expect(resolveThinkingLevel('custom-future-model', 'low')).toBeUndefined();
+      expect(resolveThinkingLevel('gemini-3.5-flash-lite', 'default')).toBeUndefined();
+    });
+
+    it('enforces an overall deadline without resetting timeout budget on retries', () => {
+      const almostExpired = Date.now() + 500;
+      expect(() =>
+        computeRemainingDeadlineMs(almostExpired, 40000, 'RAG retry')
+      ).toThrow(GatewayTimeoutError);
+
+      const plentyLeft = Date.now() + 20000;
+      const remaining = computeRemainingDeadlineMs(plentyLeft, 40000, 'RAG retry');
+      expect(remaining).toBeLessThanOrEqual(20000);
+      expect(remaining).toBeGreaterThan(15000);
+    });
+
+    it('maps 429 and RESOURCE_EXHAUSTED quota errors to HTTP 429 TooManyRequestsError', () => {
+      const quotaErr = Object.assign(new Error('RESOURCE_EXHAUSTED: daily quota exceeded'), {
+        status: 429
+      });
+      expect(isQuotaOrRateLimitError(quotaErr)).toBe(true);
+
+      const mapped = mapGeminiError(quotaErr, 'gemini-helium');
+      expect(mapped).toBeInstanceOf(TooManyRequestsError);
+      expect((mapped as TooManyRequestsError).statusCode).toBe(429);
+      expect(mapped.message).toContain('gemini-helium');
     });
 
     it('rejects hanging upstream promises with 504 GatewayTimeoutError', async () => {
