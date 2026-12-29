@@ -7,6 +7,7 @@ import {
   LegalDocumentModel,
   type LegalDocumentType
 } from '../models/LegalDocument.js';
+import { env } from '../config/env.js';
 import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
 import { isSectionHeading } from './chunking.service.js';
 import { getAiProvider } from './gemini.service.js';
@@ -202,6 +203,8 @@ export interface DocumentComparisonBaseline {
   }>;
   sharedConcepts: string[];
   sharedStatutes: string[];
+  exactSharedConcepts: string[];
+  exactSharedStatutes: string[];
   uniqueConceptsByDoc: Record<string, string[]>;
   analysisMode: 'extractive';
   disclaimer: string;
@@ -221,30 +224,48 @@ export function buildBaselineComparison(
     };
   }>
 ): DocumentComparisonBaseline {
-  const conceptCounts = new Map<string, number>();
-  const statuteCounts = new Map<string, number>();
+  const conceptCounts = new Map<string, { label: string; count: number }>();
+  const statuteCounts = new Map<string, { label: string; count: number }>();
 
   for (const doc of docs) {
-    for (const concept of new Set(doc.intelligence.keyConcepts)) {
-      conceptCounts.set(concept, (conceptCounts.get(concept) ?? 0) + 1);
+    const seenConcepts = new Set<string>();
+    for (const concept of doc.intelligence.keyConcepts) {
+      const key = concept.trim().toLowerCase();
+      if (!key || seenConcepts.has(key)) continue;
+      seenConcepts.add(key);
+      const existing = conceptCounts.get(key);
+      conceptCounts.set(key, {
+        label: existing?.label ?? concept.trim(),
+        count: (existing?.count ?? 0) + 1
+      });
     }
-    for (const statute of new Set(doc.intelligence.statutesReferenced)) {
-      statuteCounts.set(statute, (statuteCounts.get(statute) ?? 0) + 1);
+
+    const seenStatutes = new Set<string>();
+    for (const statute of doc.intelligence.statutesReferenced) {
+      const key = statute.trim().toLowerCase();
+      if (!key || seenStatutes.has(key)) continue;
+      seenStatutes.add(key);
+      const existing = statuteCounts.get(key);
+      statuteCounts.set(key, {
+        label: existing?.label ?? statute.trim(),
+        count: (existing?.count ?? 0) + 1
+      });
     }
   }
 
-  const sharedConcepts = [...conceptCounts.entries()]
-    .filter(([, count]) => count > 1)
-    .map(([concept]) => concept);
+  const exactSharedConcepts = [...conceptCounts.values()]
+    .filter((entry) => entry.count > 1)
+    .map((entry) => entry.label);
+  const exactSharedKeySet = new Set(exactSharedConcepts.map((c) => c.toLowerCase()));
 
-  const sharedStatutes = [...statuteCounts.entries()]
-    .filter(([, count]) => count > 1)
-    .map(([statute]) => statute);
+  const exactSharedStatutes = [...statuteCounts.values()]
+    .filter((entry) => entry.count > 1)
+    .map((entry) => entry.label);
 
   const uniqueConceptsByDoc: Record<string, string[]> = {};
   for (const doc of docs) {
     uniqueConceptsByDoc[doc.id] = doc.intelligence.keyConcepts.filter(
-      (c) => !sharedConcepts.includes(c)
+      (c) => !exactSharedKeySet.has(c.trim().toLowerCase())
     );
   }
 
@@ -259,8 +280,10 @@ export function buildBaselineComparison(
       statutesReferenced: d.intelligence.statutesReferenced,
       summary: d.intelligence.summary
     })),
-    sharedConcepts,
-    sharedStatutes,
+    sharedConcepts: exactSharedConcepts,
+    sharedStatutes: exactSharedStatutes,
+    exactSharedConcepts,
+    exactSharedStatutes,
     uniqueConceptsByDoc,
     analysisMode: 'extractive',
     disclaimer:
@@ -366,7 +389,9 @@ export async function analyzeDocumentWithGemini(documentId: string, ownerId: str
       },
       required: ['summary', 'keyConcepts', 'importantSections', 'statutesReferenced', 'parties']
     },
-    validator: geminiIntelligenceSchema
+    validator: geminiIntelligenceSchema,
+    useFastModel: true,
+    deadlineAt: Date.now() + Math.min(env.geminiTimeoutMs, 45000)
   });
 
   const maxPage = Math.max(1, doc.pageCount);
@@ -399,7 +424,11 @@ export async function analyzeDocumentWithGemini(documentId: string, ownerId: str
     actionType: 'intelligence.analyze',
     summary: `Ran Gemini intelligence analysis on "${doc.title}"`,
     documentIds: [doc._id],
-    metadata: { model: result.model, totalTokens: result.totalTokens }
+    metadata: {
+      model: result.model,
+      totalTokens: result.totalTokens,
+      latencyMs: result.latencyMs
+    }
   });
 
   return {
@@ -407,6 +436,7 @@ export async function analyzeDocumentWithGemini(documentId: string, ownerId: str
     intelligence: doc.intelligence,
     model: result.model,
     totalTokens: result.totalTokens,
+    latencyMs: result.latencyMs,
     disclaimer:
       'Educational legal research output only. Not a substitute for qualified legal counsel.'
   };
@@ -489,22 +519,38 @@ export async function compareDocumentsWithGemini(documentIds: string[], ownerId:
       },
       required: ['executiveSummary', 'sharedLegalThemes', 'keyDifferences', 'sharedStatutes', 'risksOrGaps']
     },
-    validator: geminiComparisonSchema
+    validator: geminiComparisonSchema,
+    useFastModel: true,
+    deadlineAt: Date.now() + Math.min(env.geminiTimeoutMs, 45000)
   });
+
+  const exactConceptSet = new Set(baseline.exactSharedConcepts.map((c) => c.toLowerCase()));
+  const semanticSharedThemes = (aiResult.data.sharedLegalThemes ?? []).filter(
+    (theme) => !exactConceptSet.has(theme.trim().toLowerCase())
+  );
 
   await AuditActivityModel.create({
     userId: new Types.ObjectId(ownerId),
     actionType: 'intelligence.compare',
     summary: `Ran Gemini comparative analysis across ${docs.length} legal documents`,
     documentIds: docs.map((d) => d._id),
-    metadata: { model: aiResult.model, totalTokens: aiResult.totalTokens }
+    metadata: {
+      model: aiResult.model,
+      totalTokens: aiResult.totalTokens,
+      latencyMs: aiResult.latencyMs
+    }
   });
 
   return {
     ...baseline,
     analysisMode: 'gemini' as const,
-    aiComparison: aiResult.data,
+    semanticSharedThemes,
+    aiComparison: {
+      ...aiResult.data,
+      sharedLegalThemes: semanticSharedThemes
+    },
     model: aiResult.model,
-    totalTokens: aiResult.totalTokens
+    totalTokens: aiResult.totalTokens,
+    latencyMs: aiResult.latencyMs
   };
 }

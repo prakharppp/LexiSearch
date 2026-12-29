@@ -6,8 +6,13 @@ export interface VerifiedCitation {
   documentId: string;
   documentTitle: string;
   pageNumber: number;
+  pageStart?: number;
+  pageEnd?: number;
   sectionHeading?: string;
   quote: string;
+  fullExcerpt?: string;
+  quoteMatchMethod?: 'exact' | 'normalized' | 'token-overlap';
+  verificationScope?: 'quote-only';
   relevanceReason: string;
   verified: boolean;
 }
@@ -16,6 +21,7 @@ export interface CitationVerificationSummary {
   totalProposed: number;
   verifiedCount: number;
   rejectedCount: number;
+  verificationNote?: string;
 }
 
 export interface ChatMessageRecord {
@@ -28,6 +34,7 @@ export interface ChatMessageRecord {
   retrievedChunkCount?: number;
   model?: string;
   totalTokens?: number;
+  latencyMs?: number;
   createdAt: Date;
 }
 
@@ -47,8 +54,20 @@ const verifiedCitationSchema = new Schema<VerifiedCitation>(
     documentId: { type: String, required: true },
     documentTitle: { type: String, required: true },
     pageNumber: { type: Number, required: true, min: 1 },
+    pageStart: { type: Number, min: 1 },
+    pageEnd: { type: Number, min: 1 },
     sectionHeading: { type: String },
     quote: { type: String, required: true },
+    fullExcerpt: { type: String },
+    quoteMatchMethod: {
+      type: String,
+      enum: ['exact', 'normalized', 'token-overlap']
+    },
+    verificationScope: {
+      type: String,
+      enum: ['quote-only'],
+      default: 'quote-only'
+    },
     relevanceReason: { type: String, required: true },
     verified: { type: Boolean, required: true, default: true }
   },
@@ -73,13 +92,15 @@ const chatMessageSchema = new Schema<ChatMessageRecord>(
     verificationSummary: {
       totalProposed: { type: Number },
       verifiedCount: { type: Number },
-      rejectedCount: { type: Number }
+      rejectedCount: { type: Number },
+      verificationNote: { type: String }
     },
     insufficientEvidence: { type: Boolean },
     confidenceNote: { type: String },
     retrievedChunkCount: { type: Number },
     model: { type: String },
     totalTokens: { type: Number },
+    latencyMs: { type: Number },
     createdAt: {
       type: Date,
       default: Date.now

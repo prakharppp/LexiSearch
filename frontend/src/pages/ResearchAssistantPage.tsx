@@ -21,9 +21,19 @@ import type {
 
 function CitationCard({ citation }: { citation: VerifiedCitation }) {
   const [expanded, setExpanded] = useState(false);
+  const [showFullChunk, setShowFullChunk] = useState(false);
+
+  const pageLabel =
+    citation.pageStart && citation.pageEnd && citation.pageEnd > citation.pageStart
+      ? `p. ${citation.pageNumber} (chunk pp. ${citation.pageStart}–${citation.pageEnd})`
+      : `p. ${citation.pageNumber}`;
+
+  const hasLongerExcerpt =
+    Boolean(citation.fullExcerpt) &&
+    citation.fullExcerpt!.trim().length > citation.quote.trim().length + 20;
 
   return (
-    <div className="rounded-lg border border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-950/60">
+    <div className="rounded-lg border border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-900/90">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
@@ -36,12 +46,13 @@ function CitationCard({ citation }: { citation: VerifiedCitation }) {
           <span className="truncate font-medium text-ink-900 dark:text-ink-100">
             {citation.documentTitle}
           </span>
-          <span className="shrink-0 text-ink-500 dark:text-ink-400">
-            p. {citation.pageNumber}
-          </span>
+          <span className="shrink-0 text-ink-600 dark:text-ink-300">{pageLabel}</span>
           {citation.verified && (
-            <span className="hidden shrink-0 items-center gap-0.5 text-emerald-700 sm:inline-flex dark:text-emerald-400">
-              <ShieldCheck className="h-3 w-3" /> Verified
+            <span
+              className="hidden shrink-0 items-center gap-0.5 text-emerald-700 sm:inline-flex dark:text-emerald-300"
+              title="Quotation matched against the retrieved document chunk. Always verify factual conclusions against the full excerpt."
+            >
+              <ShieldCheck className="h-3 w-3" /> Quote Verified
             </span>
           )}
         </div>
@@ -52,23 +63,42 @@ function CitationCard({ citation }: { citation: VerifiedCitation }) {
         )}
       </button>
       {expanded && (
-        <div className="border-t border-ink-200 px-3 py-2.5 text-xs dark:border-ink-800">
+        <div className="space-y-2 border-t border-ink-200 px-3 py-2.5 text-xs dark:border-ink-700">
           {citation.sectionHeading && (
-            <div className="mb-1 font-medium text-ink-600 dark:text-ink-400">
+            <div className="font-medium text-ink-700 dark:text-ink-200">
               {citation.sectionHeading}
             </div>
           )}
-          <blockquote className="border-l-2 border-brand-600 pl-2.5 font-serif italic text-ink-800 dark:text-ink-200">
-            &ldquo;{citation.quote}&rdquo;
+          <blockquote className="whitespace-pre-wrap border-l-2 border-brand-600 pl-2.5 font-serif leading-relaxed italic text-ink-800 dark:border-brand-400 dark:text-ink-100">
+            &ldquo;{showFullChunk && citation.fullExcerpt ? citation.fullExcerpt : citation.quote}&rdquo;
           </blockquote>
-          <div className="mt-2 flex items-center justify-between text-[11px] text-ink-500 dark:text-ink-400">
-            <span>{citation.relevanceReason}</span>
+          {hasLongerExcerpt && (
+            <button
+              type="button"
+              onClick={() => setShowFullChunk((prev) => !prev)}
+              className="text-[11px] font-medium text-brand-700 hover:underline dark:text-brand-300"
+            >
+              {showFullChunk ? 'Show quoted passage only' : 'Show complete source chunk'}
+            </button>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-600 dark:text-ink-300">
+            <span>
+              {citation.relevanceReason}
+              {citation.quoteMatchMethod && (
+                <span className="ml-1.5 rounded bg-ink-200/80 px-1.5 py-0.5 font-mono text-[10px] text-ink-700 dark:bg-ink-800 dark:text-ink-200">
+                  match: {citation.quoteMatchMethod}
+                </span>
+              )}
+            </span>
             <Link
               to={`/documents/${citation.documentId}`}
-              className="shrink-0 font-medium text-brand-600 hover:underline dark:text-brand-400"
+              className="shrink-0 font-medium text-brand-700 hover:underline dark:text-brand-300"
             >
               View doc
             </Link>
+          </div>
+          <div className="text-[10px] text-ink-500 dark:text-ink-400">
+            Verification checks quotation provenance only — confirm legal reasoning against the complete excerpt above.
           </div>
         </div>
       )}
@@ -84,7 +114,17 @@ export function ResearchAssistantPage(): React.ReactElement {
   const [scopedDocIds, setScopedDocIds] = useState<string[]>([]);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!asking) {
+      setElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [asking]);
 
   useEffect(() => {
     void apiClient.listConversations().then((r) => setConversations(r.conversations)).catch(() => {});
@@ -335,9 +375,14 @@ export function ResearchAssistantPage(): React.ReactElement {
                     </div>
                   )}
 
-                  {msg.role === 'assistant' && msg.confidenceNote && (
-                    <div className="mt-2 text-[11px] text-ink-500 dark:text-ink-400">
-                      Note: {msg.confidenceNote}
+                  {msg.role === 'assistant' && (msg.confidenceNote || msg.latencyMs !== undefined) && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-500 dark:text-ink-300">
+                      <span>{msg.confidenceNote ? `Note: ${msg.confidenceNote}` : ''}</span>
+                      {msg.latencyMs !== undefined && (
+                        <span className="font-mono text-[10px] text-ink-500 dark:text-ink-400">
+                          {msg.model} · {(msg.latencyMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -346,9 +391,9 @@ export function ResearchAssistantPage(): React.ReactElement {
           )}
 
           {asking && (
-            <div className="flex items-center gap-2 text-sm text-ink-500">
-              <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
-              Retrieving passages and verifying citations...
+            <div className="flex items-center gap-2 text-sm text-ink-600 dark:text-ink-300">
+              <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" />
+              Retrieving passages and verifying citations... ({elapsedSec}s)
             </div>
           )}
         </div>

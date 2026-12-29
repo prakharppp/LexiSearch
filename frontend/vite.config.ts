@@ -16,5 +16,6 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts']
-  }
+  },
+  envDir: process.env.VITEST ? './src/test' : undefined
 });

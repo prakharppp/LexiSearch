@@ -3,8 +3,10 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
-dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
+if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  dotenv.config();
+  dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
+}
 
 const PLACEHOLDER_SECRET_PREFIXES = ['replace-with', 'your-', 'changeme', 'example'];
 
@@ -23,7 +25,12 @@ const rawEnvSchema = z.object({
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().default('7d'),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-helium'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_FAST_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_THINKING_LEVEL: z
+    .enum(['minimal', 'low', 'medium', 'high', 'default'])
+    .default('minimal'),
+  GEMINI_TIMEOUT_MS: z.coerce.number().int().min(5000).max(55000).default(40000),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   GEMINI_EMBEDDING_DIMENSIONS: z.coerce.number().int().min(128).max(3072).default(768),
   SEARCH_BACKEND: z.enum(['local', 'elasticsearch']).default('local'),
@@ -47,6 +54,9 @@ export interface AppConfig {
   geminiApiKey?: string;
   isGeminiConfigured: boolean;
   geminiModel: string;
+  geminiFastModel: string;
+  geminiThinkingLevel: 'minimal' | 'low' | 'medium' | 'high' | 'default';
+  geminiTimeoutMs: number;
   geminiEmbeddingModel: string;
   geminiEmbeddingDimensions: number;
   searchBackend: 'local' | 'elasticsearch';
@@ -93,6 +103,9 @@ export function loadEnv(input: NodeJS.ProcessEnv = process.env): AppConfig {
     geminiApiKey,
     isGeminiConfigured: Boolean(geminiApiKey),
     geminiModel: parsed.GEMINI_MODEL,
+    geminiFastModel: parsed.GEMINI_FAST_MODEL,
+    geminiThinkingLevel: parsed.GEMINI_THINKING_LEVEL,
+    geminiTimeoutMs: parsed.GEMINI_TIMEOUT_MS,
     geminiEmbeddingModel: parsed.GEMINI_EMBEDDING_MODEL,
     geminiEmbeddingDimensions: parsed.GEMINI_EMBEDDING_DIMENSIONS,
     searchBackend: parsed.SEARCH_BACKEND,

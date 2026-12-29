@@ -56,3 +56,18 @@ export class ServiceUnavailableError extends AppError {
     super(message, 503, 'SERVICE_UNAVAILABLE', details);
   }
 }
+
+export class GatewayTimeoutError extends AppError {
+  constructor(message = 'Upstream AI request timed out', details?: unknown) {
+    super(message, 504, 'GATEWAY_TIMEOUT', details);
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor(
+    message = 'AI API quota or rate limit exceeded. Please wait or try a different Gemini model.',
+    details?: unknown
+  ) {
+    super(message, 429, 'QUOTA_EXCEEDED', details);
+  }
+}
